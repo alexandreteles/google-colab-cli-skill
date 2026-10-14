@@ -1,0 +1,3 @@
+interface:
+  display_name: "Google Colab CLI"
+  short_description: "Run code on Colab and manage remote login"
