@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.14"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-dependencies = ["google-colab-cli>=0.7.4"]
+dependencies = ["google-colab-cli>=0.7.4", "huggingface-hub"]
 
 [tool.uv]
 package = false
