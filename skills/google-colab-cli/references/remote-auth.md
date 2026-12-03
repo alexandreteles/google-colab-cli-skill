@@ -1,111 +1,75 @@
-# Remote authentication
+# Reuse a Colab refresh token on another host
 
-## First connection and refresh-token handoff
+Use this procedure when the user wants another CLI host to reuse an existing
+login. On a host with a saved login, start with the OS keyring or configured
+ADC. For the first browser login, see [Authentication](authentication.md).
 
-1. Start `colab --auth oauth2 sessions` in a terminal with interactive stdin.
-2. Give the user the full URL from stderr. Ask them to use the correct Google
-   account, approve access, and return the displayed authorization code.
-3. Write the code and a newline to the same process. Wait for success.
-   If the process or code expires, start a new flow and give the user its new URL.
-4. Read only the `refresh_token` field from
-   `~/.config/colab-cli/token.json`. Give that value to the user through an
-   available private credential channel. If chat is the only channel, identify
-   it clearly as a secret and provide it once for this requested handoff.
-   Do not include it in repository files, logs, commits, or later status reports.
-5. Tell the user: "Save this refresh token as `COLAB_REFRESH_TOKEN` in your
-   Codex remote environment. It permits future login without a new browser
-   step until Google expires or revokes it. The authorization code from the
-   browser cannot serve this purpose."
+## Supply the refresh token
 
-If Google did not return a refresh token, report this and repeat consent when
-needed. Do not substitute the short-lived access token or the runtime proxy token.
+On the source host, have the user open their OS credential manager. The Colab
+entry uses service `google-colab-cli` and account `oauth_token`. Copy only the
+`refresh_token` field from its JSON record into the destination's private
+input. If you control the source terminal, use the user's chosen private
+credential channel for the transfer. Keep the reusable token out of chat,
+logs, and repository files. A browser authorization code works only once.
 
-The CLI does **not** read `COLAB_REFRESH_TOKEN` itself. The example below creates
-its credential file. The name is a convention used by this skill.
+If the source keyring has no refresh token, complete browser consent on a host
+with a working keyring or set up ADC on the destination. Check that the user
+wants to reuse this Google account before replacing a destination login.
 
-## Use the token in a later environment
+The import example reads `COLAB_REFRESH_TOKEN`. This variable belongs to the
+skill. The Colab CLI reads the saved credential on later calls.
 
-In current Codex Cloud, request `COLAB_REFRESH_TOKEN` as a direct environment
-variable. The user can supply it through **Settings > Codex Cloud > Personal
-vault**, with type **Environment variable**, for the selected environment.
-Use a private environment for saved credential files. A network-secret
-placeholder is not suitable for this example because Python must read the value.
-See [official environment documentation](https://learn.chatgpt.com/docs/environments/cloud-environments).
+- **Local terminal.** Have the user enter the value at a hidden Bash prompt
+  on the destination. Run the import from that same shell.
 
-For legacy Codex Cloud, a value saved under **Secrets** is available only during
-setup. Run the example during setup so it creates the file before the agent
-phase. Do not assume that a setup-shell `export` persists into later commands.
-See [legacy environment documentation](https://learn.chatgpt.com/docs/environments/cloud-environment).
+  ```bash
+  read -r -s -p 'Colab refresh token: ' COLAB_REFRESH_TOKEN
+  printf '\n'
+  export COLAB_REFRESH_TOKEN
+  ```
 
-Install the CLI first. Run this with Python from the same environment as the CLI
-(for this repository, replace `python` with `uv run python`):
+- **Remote host or CI.** Ask the user to set a private environment variable
+  named `COLAB_REFRESH_TOKEN` for the process that runs the import. For an
+  interactive SSH session, the same Bash prompt works in the remote shell.
+- **Codex Cloud.** If the user selected Codex Cloud, follow the settings for
+  their environment. [Codex Cloud settings](codex-cloud.md)
 
-```bash
-python - <<'PY'
-import json
-import os
-from importlib.resources import files
-from pathlib import Path
+## Import on the destination
 
-from colab_cli.auth import PUBLIC_SCOPES
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
+Run the commands below from the installed skill directory. Use the Python
+interpreter that has the CLI package. [Import helper](../scripts/import_refresh_token.py)
 
-config_path = Path.home() / ".colab-cli-oauth-config.json"
-config_text = (
-    config_path.read_text(encoding="utf-8")
-    if config_path.is_file()
-    else files("colab_cli").joinpath("oauth_config.json").read_text(encoding="utf-8")
-)
-client: dict[str, str] = json.loads(config_text)["installed"]
-credentials = Credentials(
-    token=None,
-    refresh_token=os.environ["COLAB_REFRESH_TOKEN"],
-    token_uri=client["token_uri"],
-    client_id=client["client_id"],
-    client_secret=client["client_secret"],
-    scopes=PUBLIC_SCOPES,
-)
-credentials.refresh(Request())
-os.umask(0o077)
-token_path = Path.home() / ".config/colab-cli/token.json"
-token_path.parent.mkdir(parents=True, exist_ok=True)
-token_path.touch(mode=0o600, exist_ok=True)
-token_path.chmod(0o600)
-token_path.write_text(credentials.to_json(), encoding="utf-8")
-PY
-colab --auth oauth2 sessions
-```
+- In this repository, use `uv run python` and `uv run colab` from `skills/google-colab-cli`.
+- For a standalone `uv tool install`, use `"$(uv tool dir)/google-colab-cli/bin/python"` in place of `python`.
+- For a Python virtual environment, activate it first.
 
-The OAuth client must match the one used for the first login. If `-c PATH` was
-used, read that same config instead of the default path in this example and
-continue to use `colab -c PATH --auth oauth2 ...`. Do not invent a client ID.
-The bundled client supports the remote Google SDK redirect. A different client
-can fail with `redirect_uri_mismatch`.
+If the original login used `-c PATH`, pass the same client configuration to
+the helper with `--client-config PATH`. Continue to use `-c PATH` for that
+client with the OAuth2 provider.
 
-Missing variables or failed refresh stop this example before it writes the
-credential file. If refresh fails, inspect the error. For an expired or revoked
-grant, complete the browser flow again and replace the saved environment value.
-Do not run `colab new` to check login; `sessions` checks access without a new VM.
-
-## Existing ADC credentials
-
-Use ADC only when the user intends to use that credential source. For user
-credentials with missing scopes, this is the upstream login command:
+**With an unlocked OS keyring**, import the token into the current OS user's
+Colab entry. This replaces that entry. If the user wants to keep a different
+account in the keyring, choose a separate ADC file below.
 
 ```bash
-gcloud auth application-default login --no-launch-browser \
-  --scopes=openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory
-colab --auth adc sessions
+python scripts/import_refresh_token.py && colab --auth oauth2 sessions
 ```
 
-Follow the URL and prompt printed by `gcloud`; its remote flow can differ from
-the CLI flow. ADC uses its own credential store, not `colab-cli/token.json`.
-`GOOGLE_APPLICATION_CREDENTIALS` contains a credential **file path**, not a raw
-refresh token. `colab --auth oauth2 whoami` or `colab --auth adc whoami` can help
-check the account and scopes; `whoami` is hidden from the main help.
+**Without a usable keyring**, choose a private ADC file outside the repository.
+The helper replaces the file at the path you select. It refreshes the
+credential with Google before saving it. This example checks access after a
+successful import.
 
-Allow HTTPS to Google's login/token endpoints and the Colab API hosts, plus
-WebSocket connections to the runtime host returned by Colab. If network policy
-blocks a connection, report the failing host and request the required access.
-Do not disable certificate verification.
+```bash
+colab_adc_file="$HOME/.config/colab-cli/skill-adc.json"
+python scripts/import_refresh_token.py --adc-file "$colab_adc_file" &&
+  export GOOGLE_APPLICATION_CREDENTIALS="$colab_adc_file" &&
+  colab --auth adc sessions
+```
+
+For later ADC commands, set `GOOGLE_APPLICATION_CREDENTIALS` to the same path
+in the shell or service that runs `colab`. Keep `--auth adc` before the
+command. After a successful import, you can run `unset COLAB_REFRESH_TOKEN`
+in the interactive shell. If Google rejects the refresh, check the OAuth
+client. For an expired or revoked grant, repeat browser consent.

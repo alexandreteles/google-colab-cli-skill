@@ -1,3 +1,3 @@
 interface:
   display_name: "Google Colab CLI"
-  short_description: "Run code on Colab and manage remote login"
+  short_description: "Run scripts and notebooks on Google Colab"
